@@ -1673,6 +1673,7 @@ function sgnRenderTd(){
     SGN.client.from('gestiones').select('order_id,created_at,nota_revision,comentario,solucion_dropi,motivo_devolucion').eq('store_name',t.n).order('created_at',{ascending:false}).limit(8000).then(function(r){var m={};(r.data||[]).forEach(function(g){var k=String(g.order_id);if(!m[k])m[k]={at:g.created_at,nota:g.nota_revision||g.comentario||g.solucion_dropi||g.motivo_devolucion||''};});SGN.tdLastGest=m;if(typeof curPg!=='undefined'&&curPg==='td')sgnRenderTd();});
   }
   var novsAll=SGN.novedades.filter(function(n){return n.store_id===t.id;});
+  novsAll.forEach(function(n){var c=(SGN._optRes||{})[n.order_id];if(c&&n.solo_devolucion==null){n.solo_devolucion=c.s;n._opts=c.o;}});
   var nPend=0,nRev=0,nCas=0,nRes=0;
   novsAll.forEach(function(n){
     if(n.estado_local==='pendiente')nPend++;
@@ -1689,12 +1690,18 @@ function sgnRenderTd(){
   if(estF!=='descartada')novs=novs.filter(function(n){return n.estado_local!=='descartada';}); // las descartadas solo se ven con su filtro
   var cauF=SGN.tdCausal||'';
   if(cauF)novs=novs.filter(function(n){return (n.tipo_novedad||'')===cauF;});
+  var devF=SGN.tdDev||'';
+  if(devF==='dev')novs=novs.filter(function(n){return n.solo_devolucion===true;});
+  if(devF==='otras')novs=novs.filter(function(n){return n.solo_devolucion===false;});
+  var nDevTd=novsAll.filter(function(n){return n.solo_devolucion===true&&n.estado_local!=='descartada';}).length;
   var fD=SGN.tdFDesde||'',fH=SGN.tdFHasta||'';
   if(fD||fH){novs=novs.filter(function(n){if(!n.broker_created_at)return false;var f=String(n.broker_created_at).slice(0,10);if(fD&&f<fD)return false;if(fH&&f>fH)return false;return true;});}
   var orden={pendiente:0,en_revision:1,cas_abierto:2,resuelta:3};
   novs.sort(function(a,b){
     var d=(orden[a.estado_local]||9)-(orden[b.estado_local]||9);
     if(d!==0)return d;
+    var dv=(a.solo_devolucion===true?1:0)-(b.solo_devolucion===true?1:0); // las "Dev. remitente" al final: se priorizan las demas
+    if(dv!==0)return dv;
     return new Date(a.broker_created_at||0)-new Date(b.broker_created_at||0); // mismo estado: la mas antigua primero
   });
   function sgnSemaforo(n){
@@ -1730,7 +1737,7 @@ function sgnRenderTd(){
       +'<td><div class="cc"><span class="cn">'+sgnEsc(n.client_name||'—')+'</span><span class="ctel">'+sgnEsc(n.phone||'')+'</span></div></td>'
       +'<td style="font-size:11.5px;color:var(--t2)">'+sgnEsc(n.direccion_actual||'—')+'</td>'
       +'<td><div class="dots">'+dots+'</div></td>'
-      +'<td><span class="badge '+badge+'">'+estLbl+'</span>'+(n.dropi_review?'<div style="font-size:10px;font-weight:700;margin-top:3px;color:var(--red)">&#x26A0; Verificar/cerrar en Dropi</div>':'')+sgnSegCell(n)+((n.assigned_to&&n.estado_local!=='resuelta')?'<div style="font-size:10px;font-weight:600;margin-top:3px;color:'+(n.assigned_to===SGN.profile.id?'var(--grn)':'var(--amb)')+'">🔒 '+(n.assigned_to===SGN.profile.id?'En gestion (tu)':'En gestion')+'</div>':'')+'</td>'
+      +'<td><span class="badge '+badge+'">'+estLbl+'</span>'+(n.solo_devolucion===true?'<div title="Dropi solo permite devolver al remitente. Opciones: '+sgnEsc(n._opts||'')+'" style="display:inline-block;font-size:10px;font-weight:700;margin-top:3px;color:#fff;background:var(--red);border-radius:20px;padding:1px 8px">&#x21A9; Dev. remitente</div>':'')+(n.dropi_review?'<div style="font-size:10px;font-weight:700;margin-top:3px;color:var(--red)">&#x26A0; Verificar/cerrar en Dropi</div>':'')+sgnSegCell(n)+((n.assigned_to&&n.estado_local!=='resuelta')?'<div style="font-size:10px;font-weight:600;margin-top:3px;color:'+(n.assigned_to===SGN.profile.id?'var(--grn)':'var(--amb)')+'">🔒 '+(n.assigned_to===SGN.profile.id?'En gestion (tu)':'En gestion')+'</div>':'')+'</td>'
       +'<td>'+accion+'</td>'
       +'</tr>';
   });
@@ -1749,16 +1756,57 @@ function sgnRenderTd(){
     +'<span style="font-size:10px;font-weight:700;color:var(--t3);text-transform:uppercase;letter-spacing:.04em">Filtros</span>'
     +'<select onchange="SGN.tdEstado=this.value;sgnRenderTd()" style="font-size:11.5px;padding:5px 9px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);color:var(--tx);font-family:inherit">'+['','pendiente','resuelta','en_revision','cas_abierto','descartada'].map(function(o){var lbl={"":"Estado: todos","pendiente":"Pendiente","resuelta":"Gestionada","en_revision":"En revision","cas_abierto":"CAS","descartada":"Descartada (no en Dropi)"}[o];return '<option value="'+o+'"'+((SGN.tdEstado||'')===o?' selected':'')+'>'+lbl+'</option>';}).join('')+'</select>'
     +'<select onchange="SGN.tdCausal=this.value;sgnRenderTd()" style="font-size:11.5px;padding:5px 9px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);color:var(--tx);font-family:inherit;max-width:230px"><option value="">Causal: todas</option>'+cauOptsTd+'</select>'
+    +'<select onchange="SGN.tdDev=this.value;sgnRenderTd()" title="Ordenes donde Dropi solo permite devolver al remitente" style="font-size:11.5px;padding:5px 9px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);color:var(--tx);font-family:inherit"><option value="">Opciones: todas</option><option value="dev"'+(devF==='dev'?' selected':'')+'>Solo Dev. remitente ('+nDevTd+')</option><option value="otras"'+(devF==='otras'?' selected':'')+'>Con otras opciones</option></select>'
+    +'<span id="td-clas" style="font-size:10.5px;color:var(--t3)">'+(SGN._clasProg||'')+'</span>'
     +'<label style="font-size:11px;color:var(--t2)">Fecha orden:</label>'
     +'<input type="date" value="'+(SGN.tdFDesde||'')+'" onchange="SGN.tdFDesde=this.value;sgnRenderTd()" style="font-size:11.5px;padding:4px 8px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);color:var(--tx);font-family:inherit">'
     +'<span style="font-size:11px;color:var(--t3)">a</span>'
     +'<input type="date" value="'+(SGN.tdFHasta||'')+'" onchange="SGN.tdFHasta=this.value;sgnRenderTd()" style="font-size:11.5px;padding:4px 8px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);color:var(--tx);font-family:inherit">'
-    +((SGN.tdEstado||SGN.tdFDesde||SGN.tdFHasta||SGN.tdAge||SGN.tdCausal)?'<button class="btn bsm" style="margin-left:auto" onclick="SGN.tdEstado=\'\';SGN.tdFDesde=\'\';SGN.tdFHasta=\'\';SGN.tdAge=\'\';SGN.tdCausal=\'\';sgnRenderTd()">Limpiar filtros</button>':'')
+    +((SGN.tdEstado||SGN.tdFDesde||SGN.tdFHasta||SGN.tdAge||SGN.tdCausal||SGN.tdDev)?'<button class="btn bsm" style="margin-left:auto" onclick="SGN.tdEstado=\'\';SGN.tdFDesde=\'\';SGN.tdFHasta=\'\';SGN.tdAge=\'\';SGN.tdCausal=\'\';SGN.tdDev=\'\';sgnRenderTd()">Limpiar filtros</button>':'')
     +'</div>'
     +'<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:9px 14px;border-bottom:1px solid var(--bdr);font-size:11px;color:var(--t2)"><strong style="color:var(--t3);text-transform:uppercase;letter-spacing:.04em;font-size:10px">Antiguedad:</strong><span><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--grn);margin-right:5px;vertical-align:middle"></span>menos de 2 dias</span><span><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--amb);margin-right:5px;vertical-align:middle"></span>2 a 6 dias</span><span><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--red);margin-right:5px;vertical-align:middle"></span>7 dias o mas</span>'+'<select onchange="SGN.tdAge=this.value;sgnRenderTd()" style="margin-left:auto;font-size:11px;padding:4px 9px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);color:var(--tx);font-family:inherit">'+['','v','a','r'].map(function(o){var lbl={"":"Antiguedad: todas","v":"Menos de 2 dias","a":"2 a 6 dias","r":"7 dias o mas"}[o];return '<option value="'+o+'"'+((SGN.tdAge||'')===o?' selected':'')+'>'+lbl+'</option>';}).join('')+'</select></div>'
     +'<div id="td-bulk" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid var(--bdr);background:var(--navyl)"><span style="font-size:12px;font-weight:600;color:var(--navy)"><span id="td-bulk-cnt">0</span> seleccionadas</span><select id="td-bulk-asig" style="font-size:11.5px;padding:4px 8px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);font-family:inherit"><option value="">Asignar a...</option>'+agOptsTd+'</select><button class="btn bp bsm" onclick="sgnBulkAsignar()">Asignar</button><select id="td-bulk-estado" style="font-size:11.5px;padding:4px 8px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);font-family:inherit"><option value="">Cambiar estado...</option><option value="en_revision">En revision</option><option value="cas_abierto">CAS</option></select><button class="btn bsm" onclick="sgnBulkEstado()">Aplicar</button><button class="btn ba bsm" onclick="sgnBulkDescartar()">Descartar</button></div>'
-    +'<div class="tw"><table><thead><tr><th style="text-align:center"><input type="checkbox" onchange="sgnTdSelAll(this)" style="width:15px;height:15px;accent-color:var(--navy)"></th><th>Orden</th><th>Causal</th><th>Fecha</th><th>Cliente</th><th>Direccion</th><th>Intentos</th><th>Estado</th><th>Accion</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
+    +'<div class="tw"><table><thead><tr><th style="text-align:center"><input type="checkbox" onchange="sgnTdSelAll(this)" style="width:15px;height:15px;accent-color:var(--navy)"></th><th>Orden</th><th>Causal</th><th title="Fecha en que el broker registro la novedad por primera vez. Si la orden tuvo una novedad nueva despues, Dropi puede mostrar una fecha posterior.">Fecha (1a vez)</th><th>Cliente</th><th>Direccion</th><th>Intentos</th><th>Estado</th><th>Accion</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
     +'</div>';
+  setTimeout(function(){sgnClasificarOpciones(novsAll);},60);
+}
+
+// ── Clasificacion "Dev. remitente": Dropi solo permite devolver al remitente ──
+// Se consulta el menu real de Dropi (opciones) y, si ademas de "cancelar" solo hay opciones
+// de tipo devolucion, la orden se marca. El resultado se guarda en novedades.solo_devolucion.
+SGN._optSeen=SGN._optSeen||{};
+function sgnEsSoloDev(ops){
+  var o=(ops||[]).filter(function(x){return x&&x.id!=='cancelar'&&x.tipo!=='cancelacion';});
+  return o.length>0&&o.every(function(x){return x.tipo==='devolucion';});
+}
+async function sgnClasificarOpciones(lista){
+  var q=(lista||[]).filter(function(n){return n.solo_devolucion==null&&!SGN._optSeen[n.order_id]&&['pendiente','en_revision','cas_abierto'].indexOf(n.estado_local)>-1;}).slice(0,100);
+  if(!q.length)return;
+  q.forEach(function(n){SGN._optSeen[n.order_id]=1;});
+  var idx=0,done=0,total=q.length;
+  SGN._clasProg='Detectando Dev. remitente... 0/'+total;
+  async function worker(){
+    while(idx<q.length){
+      var n=q[idx++];
+      try{
+        var r=await sgnFn('quick-processor',{order_id:n.order_id});
+        if(r&&r.ok&&Array.isArray(r.opciones)){
+          n.solo_devolucion=sgnEsSoloDev(r.opciones);
+          n._opts=r.opciones.map(function(o){return o.label||o.id;}).join(' | ');
+          SGN._optRes=SGN._optRes||{};SGN._optRes[n.order_id]={s:n.solo_devolucion,o:n._opts};
+          if(!SGN._noOptCols){
+            var u=await SGN.client.from('novedades').update({solo_devolucion:n.solo_devolucion,opciones_check_at:new Date().toISOString()}).eq('order_id',n.order_id);
+            if(u.error)SGN._noOptCols=true;
+          }
+        }
+      }catch(e){}
+      done++;
+      var sp=document.getElementById('td-clas');
+      if(sp)sp.textContent=done<total?('Detectando Dev. remitente... '+done+'/'+total):'';
+      if(done===total){SGN._clasProg='';if(typeof curPg!=='undefined'&&curPg==='td')sgnRenderTd();}
+    }
+  }
+  await Promise.all([worker(),worker(),worker()]);
 }
 
 // ── GESTIÓN (modal con datos reales + guardado real) ──
@@ -3234,6 +3282,79 @@ async function sgnMarcarAlarmasSinVentas(){
   (SGN.stores||[]).forEach(function(s){if(ids.indexOf(s.id)>-1)s.sin_ventas_desde=val;});
   sgnBuildTiendas();filterTiendas();
 }
+// ── CONCILIAR con Dropi: detecta novedades de SGN que ya no estan en Dropi ──
+function sgnConciliarAbrir(){
+  var old=document.getElementById('conc-ov');if(old)old.remove();
+  var ov=document.createElement('div');ov.id='conc-ov';
+  ov.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px';
+  ov.innerHTML='<div class="card cb" style="max-width:760px;width:100%;max-height:90vh;overflow:auto;background:var(--sur)">'
+    +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><div style="font-size:14px;font-weight:700;color:var(--tx)">&#x1F50D; Conciliar con Dropi</div><button class="btn bsm" onclick="document.getElementById(\'conc-ov\').remove()">&#x2715;</button></div>'
+    +'<p class="ps" style="font-size:12px;line-height:1.5">1) En Dropi &gt; Novedades exporta (o copia) los numeros de orden de las novedades que <strong>si estan hoy</strong>. 2) Subelos aqui (Excel/CSV) o pegalos. SGN te dice cuales de las suyas ya no estan en Dropi y puedes descartarlas. <br><strong>Importante:</strong> solo se comparan las tiendas que aparecen en tu archivo; si subes solo algunas tiendas, las demas no se tocan.</p>'
+    +'<input type="file" id="conc-file" accept=".xlsx,.xls,.csv,.txt" style="margin:6px 0;font-size:12px">'
+    +'<textarea id="conc-txt" placeholder="...o pega aqui los numeros de orden (uno por linea, o separados por coma/espacio)" style="width:100%;height:90px;font-size:12px;padding:8px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);color:var(--tx);font-family:monospace"></textarea>'
+    +'<div style="margin-top:8px"><button class="btn bp bsm" onclick="sgnConciliarCalcular()">Comparar</button></div>'
+    +'<div id="conc-res" style="margin-top:12px"></div></div>';
+  document.body.appendChild(ov);
+  document.getElementById('conc-file').addEventListener('change',function(ev){
+    var f=ev.target.files&&ev.target.files[0];if(!f)return;
+    var ta=document.getElementById('conc-txt');
+    var rd=new FileReader();
+    if(/\.(xlsx|xls)$/i.test(f.name)&&typeof XLSX!=='undefined'){
+      rd.onload=function(){try{var wb=XLSX.read(rd.result,{type:'array'});var out=[];wb.SheetNames.forEach(function(n){out.push(XLSX.utils.sheet_to_csv(wb.Sheets[n]));});ta.value=out.join('\n');}catch(e){alert('No se pudo leer el Excel: '+e.message);}};
+      rd.readAsArrayBuffer(f);
+    }else{rd.onload=function(){ta.value=String(rd.result||'');};rd.readAsText(f);}
+  });
+}
+function sgnConciliarCalcular(){
+  var txt=(document.getElementById('conc-txt')||{}).value||'';
+  var ids={};(txt.match(/\d{5,10}/g)||[]).forEach(function(x){ids[x]=1;});
+  var nIds=Object.keys(ids).length;
+  var res=document.getElementById('conc-res');if(!res)return;
+  if(!nIds){res.innerHTML='<div class="al ag" style="font-size:12px">No encontre numeros de orden en lo que subiste o pegaste.</div>';return;}
+  var act=sgnSoloTiendasActivas((SGN.novedades||[]).filter(function(n){return ['pendiente','en_revision','cas_abierto'].indexOf(n.estado_local)>-1;}));
+  var enSgn={};act.forEach(function(n){enSgn[String(n.order_id)]=1;});
+  var tiendas={};act.forEach(function(n){if(ids[String(n.order_id)])tiendas[n.store_name]=1;});
+  var fant=act.filter(function(n){return tiendas[n.store_name]&&!ids[String(n.order_id)];});
+  var coinciden=act.filter(function(n){return ids[String(n.order_id)];}).length;
+  var faltan=Object.keys(ids).filter(function(x){return !enSgn[x];});
+  SGN._concFant=fant;
+  var por={};act.forEach(function(n){if(!tiendas[n.store_name])return;var o=por[n.store_name]||(por[n.store_name]={sgn:0,dropi:0,no:0});o.sgn++;if(ids[String(n.order_id)])o.dropi++;else o.no++;});
+  var filas=Object.keys(por).sort(function(a,b){return por[b].no-por[a].no;}).map(function(k){var o=por[k];return '<tr><td style="font-size:12px">'+sgnEsc(k)+'</td><td>'+o.sgn+'</td><td>'+o.dropi+'</td><td style="color:'+(o.no?'var(--red)':'var(--t3)')+';font-weight:600">'+o.no+'</td></tr>';}).join('');
+  res.innerHTML=
+    '<div class="sg" style="margin-bottom:10px"><div class="sc"><div class="sn">'+nIds+'</div><div class="sl">Ordenes en tu archivo</div></div>'
+    +'<div class="sc" style="border-top:2px solid var(--grn)"><div class="sn" style="color:var(--grn)">'+coinciden+'</div><div class="sl">Coinciden con SGN</div></div>'
+    +'<div class="sc" style="border-top:2px solid var(--red)"><div class="sn" style="color:var(--red)">'+fant.length+'</div><div class="sl">En SGN y NO en Dropi</div></div>'
+    +'<div class="sc" style="border-top:2px solid var(--amb)"><div class="sn" style="color:var(--amb)">'+faltan.length+'</div><div class="sl">En Dropi y no activas en SGN</div></div></div>'
+    +(coinciden===0?'<div class="al ag" style="font-size:12px;margin-bottom:8px">Ninguna orden del archivo coincide con SGN: revisa que el archivo sea de novedades y tenga los numeros de orden.</div>':'')
+    +'<div class="tw" style="max-height:200px;overflow:auto"><table><thead><tr><th>Tienda (en tu archivo)</th><th>Activas en SGN</th><th>Estan en Dropi</th><th>No estan en Dropi</th></tr></thead><tbody>'+(filas||'<tr><td colspan="4" style="color:var(--t3);padding:12px">Sin tiendas coincidentes.</td></tr>')+'</tbody></table></div>'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'
+    +(fant.length?'<button class="btn br2 bsm" onclick="sgnConciliarDescartar()">Descartar las '+fant.length+' que no estan en Dropi</button><button class="btn bsm" onclick="sgnConciliarDescargar()">&#x2B07; Descargar esas '+fant.length+'</button>':'')
+    +'</div><p class="ps" style="font-size:11px;margin-top:6px">Descartar es reversible: quedan en el filtro "Descartada (no en Dropi)" de cada tienda y se pueden restaurar. No se tocan las tiendas que no estan en tu archivo.</p>';
+}
+function sgnConciliarDescargar(){
+  var f=SGN._concFant||[];
+  function q(v){return '"'+String(v==null?'':v).replace(/"/g,'""')+'"';}
+  var lines=['sep=;',['ID orden','Tienda','Motivo','Fecha','Estado en SGN'].map(q).join(';')];
+  f.forEach(function(n){lines.push([n.order_id,n.store_name,n.tipo_novedad,n.broker_created_at?new Date(n.broker_created_at).toLocaleString('sv-SE',{timeZone:'America/Bogota'}):'',n.estado_local].map(q).join(';'));});
+  var a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));
+  a.download='novedades_en_SGN_no_en_Dropi_'+new Date().toISOString().slice(0,10)+'.csv';document.body.appendChild(a);a.click();document.body.removeChild(a);
+}
+async function sgnConciliarDescartar(){
+  var f=(SGN._concFant||[]).slice();if(!f.length)return;
+  var ids=f.map(function(n){return String(n.order_id);});
+  if(!confirm('VERIFICACION 1 de 2\n\n¿Descartar '+ids.length+' novedades que NO estan en Dropi?\n\nSaldran de los pendientes y del conteo. Se pueden restaurar desde el filtro "Descartada" de cada tienda.'))return;
+  var resp=prompt('VERIFICACION 2 de 2\n\nEsto afecta a '+ids.length+' novedades.\nPara confirmar escribe el numero '+ids.length+':');
+  if(resp===null||String(resp).trim()!==String(ids.length)){alert('Cancelado: no se descarto ninguna novedad.');return;}
+  for(var i=0;i<ids.length;i+=100){
+    var u=await SGN.client.from('novedades').update({estado_local:'descartada',assigned_to:null}).in('order_id',ids.slice(i,i+100));
+    if(u.error){alert('Error al descartar (se alcanzaron '+i+' de '+ids.length+'): '+u.error.message);return;}
+  }
+  var set={};ids.forEach(function(x){set[x]=1;});
+  (SGN.novedades||[]).forEach(function(n){if(set[String(n.order_id)])n.estado_local='descartada';});
+  var ov=document.getElementById('conc-ov');if(ov)ov.remove();
+  sgnBuildTiendas();filterTiendas();
+  alert('Listo: '+ids.length+' novedades descartadas. El conteo de SGN ya refleja solo las que estan en Dropi (segun tu archivo).');
+}
 // ── PAUSAR / REACTIVAR tienda (se retiro de Fenix) ──
 async function sgnStorePausa(id,activar){
   var st=null;(SGN.stores||[]).forEach(function(s){if(s.id===id)st=s;});if(!st)return;
@@ -3329,6 +3450,7 @@ filterTiendas = function(){
         +((isAg||!SGN.actividadOk)?'':'<button class="btn bsm" style="border-color:var(--amb);color:var(--amb)" title="Tiendas activas con mas de 3 dias sin novedades nuevas" onclick="sgnVerAlarma()">&#x26A0; '+nAlarma+' tiendas con ventas y +3 dias sin novedades'+(alerta==='alarma'?' &#x2713;':'')+'</button><span style="font-size:12.5px;color:var(--t2)">Sin ventas: <strong>'+nSV+'</strong></span>')
         +((alerta||actSel!=='act')?'<button class="btn bsm" title="Volver a ver todas las tiendas activas" onclick="sgnQuitarFiltros()">&#x2715; Quitar filtro</button>':'')
         +((!isAg&&alerta==='alarma'&&SGN._alarmaIds.length)?'<button class="btn bsm" title="Son tiendas activas en Fenix pero sin ventas: dejan de salir en la alarma hasta que vuelvan a reportar novedades" onclick="sgnMarcarAlarmasSinVentas()">Marcar las '+SGN._alarmaIds.length+' como Sin ventas</button>':'')
+        +(isAg?'':'<button class="btn bsm" title="Compara las novedades de SGN con las que hay hoy en Dropi y detecta las que ya no estan" onclick="sgnConciliarAbrir()">&#x1F50D; Conciliar con Dropi</button>')
         +(isAg?'':'<button class="btn bsm" style="margin-left:auto" title="Descarga todas las novedades activas (ID, tienda, motivo, fecha) para compararlas con Dropi" onclick="sgnExportNovedades(this)">&#x2B07; Descargar novedades</button>')
         +'<span style="'+(isAg?'margin-left:auto;':'')+'background:var(--navy);color:#fff;font-size:12px;font-weight:600;padding:4px 14px;border-radius:20px">Total: '+totalNov+'</span>';
     }
@@ -3888,6 +4010,148 @@ guardar = async function(){
   closeMo('mog');setTimeout(function(){goPage('conf');},200);
 };
 
+</script>
+<script>
+// ════════════════════════════════════════════════════════════
+// SGN · V3.3 (10/12/2026): por que se acumulan las novedades
+// 1) Seguimiento con DIAGNOSTICO: cuantas veces y cuanto tiempo en revision,
+//    soluciones registradas pero la novedad sigue abierta, antiguedad.
+// 2) REGLA: si la orden ya tuvo una revision, "En revision" queda bloqueada
+//    (el agente debe elegir otra accion). Admin/supervisor pueden saltarla.
+// ════════════════════════════════════════════════════════════
+function sgnEsRevReal(g){return g.accion==='en_revision'&&g.nota_revision!=='Cerrado desde Seguimiento';}
+function sgnEsAdminSup(){var r=(SGN.profile&&SGN.profile.role)||'';return r==='admin'||r==='supervisor';}
+
+async function sgnGestionesDe(ids){
+  var out=[];
+  for(var i=0;i<ids.length;i+=60){
+    var ch=ids.slice(i,i+60);
+    var r=await sgnFetchAll(function(a,b){return SGN.client.from('gestiones').select('id,order_id,accion,created_at,nota_revision,comentario,solucion_dropi,resolved_in_dropi').in('order_id',ch).order('created_at',{ascending:true}).order('id').range(a,b);});
+    out=out.concat(r.data||[]);
+  }
+  return out;
+}
+
+// ── Regla: una sola revision ──
+async function sgnRevPrevCount(orderId){
+  var r=await SGN.client.from('gestiones').select('id,accion,nota_revision').eq('order_id',orderId).eq('accion','en_revision').limit(50);
+  if(r.error)return 0;
+  return (r.data||[]).filter(sgnEsRevReal).length;
+}
+function sgnAplicarBloqueoRev(){
+  if(sgnEsAdminSup())return;
+  if(!(SGN._revPrev>=1))return;
+  var b=document.getElementById('ab-rev');if(!b||b.getAttribute('data-bloq'))return;
+  b.setAttribute('data-bloq','1');b.disabled=true;b.style.opacity='.45';b.style.cursor='not-allowed';
+  b.insertAdjacentHTML('beforeend','<span style="display:block;font-size:9px;font-weight:700;color:var(--red);margin-top:3px">YA TUVO REVISION ('+SGN._revPrev+') &middot; ELIGE OTRA ACCION</span>');
+  var gal=document.getElementById('gal');
+  if(gal&&!gal.innerHTML)gal.innerHTML='<div class="al ag" style="font-size:12px">&#x26D4; Esta orden ya estuvo en revision '+SGN._revPrev+' vez/veces. Hoy toca una accion distinta: Contacto, Sin contacto, Devolver al remitente o Abrir CAS.</div>';
+}
+var _sgnGest33=sgnGest;
+sgnGest = function(orderId){
+  SGN._revPrev=null;
+  _sgnGest33(orderId);
+  sgnRevPrevCount(orderId).then(function(c){SGN._revPrev=c;sgnAplicarBloqueoRev();});
+};
+var _selAc33=selAc;
+selAc = function(t){
+  if(t==='rev'&&!sgnEsAdminSup()&&SGN._revPrev>=1){alert('Esta orden ya tuvo una revision. Elige otra accion (Contacto, Sin contacto, Devolver o CAS).');return;}
+  _selAc33(t);
+};
+var _guardar33=guardar;
+guardar = async function(){
+  if(gAc==='rev'&&!sgnEsAdminSup()&&SGN.curOrd){
+    var c=SGN._revPrev;if(c==null||c===undefined)c=await sgnRevPrevCount(SGN.curOrd.order_id);
+    if(c>=1){alert('Esta orden ya tuvo una revision. Elige otra accion.');return;}
+  }
+  return _guardar33();
+};
+
+// ── Diagnostico + Seguimiento ──
+function sgnDias(iso,now){return iso?Math.floor((now-new Date(iso).getTime())/864e5):null;}
+function sgnBucket(d,lim,lbl){for(var i=0;i<lim.length;i++){if(d<=lim[i])return lbl[i];}return lbl[lbl.length-1];}
+
+sgnRenderSeguimiento = async function(){
+  var el=document.getElementById('pseg');if(!el)return;
+  el.innerHTML='<div class="pt">&#x1F501; Seguimiento y diagnostico de acumulado</div><div class="ps">Por que hay tantas novedades abiertas: revisiones, tiempo en revision y soluciones que no cerraron la novedad.</div><div id="seg-body"><p class="ps">Cargando (puede tardar unos segundos)...</p></div>';
+  var now=Date.now();
+  var nv=await sgnFetchAll(function(a,b){return SGN.client.from('novedades').select('order_id,store_id,store_name,estado_local,client_name,broker_created_at,intentos,solo_devolucion').in('estado_local',['pendiente','en_revision','cas_abierto']).order('order_id').range(a,b);});
+  if(nv.error&&String(nv.error.message||'').indexOf('solo_devolucion')>-1){
+    nv=await sgnFetchAll(function(a,b){return SGN.client.from('novedades').select('order_id,store_id,store_name,estado_local,client_name,broker_created_at,intentos').in('estado_local',['pendiente','en_revision','cas_abierto']).order('order_id').range(a,b);});
+  }
+  var novs=sgnSoloTiendasActivas(nv.data||[]);
+  var ids=novs.map(function(n){return String(n.order_id);});
+  var gs=await sgnGestionesDe(ids);
+  var G={};gs.forEach(function(g){var k=String(g.order_id);(G[k]=G[k]||[]).push(g);});
+  novs.forEach(function(n){
+    var L=G[String(n.order_id)]||[];n._g=L.length;
+    var revs=L.filter(sgnEsRevReal);n._nrev=revs.length;
+    n._rev1=revs.length?revs[0].created_at:null;
+    n._diasRev=n._rev1?sgnDias(n._rev1,now):null;
+    var lg=L.length?L[L.length-1]:null;n._lg=lg;
+    n._diasSin=lg?sgnDias(lg.created_at,now):null;
+    n._edad=n.broker_created_at?sgnDias(n.broker_created_at,now):null;
+    n._solApl=L.some(function(g){return g.resolved_in_dropi===true;});
+    n._solReg=L.some(function(g){return !!g.solucion_dropi;});
+    n._venc=(n._diasSin!=null?n._diasSin:(n._edad||0))>=3;
+  });
+  SGN.segNovs=novs;
+  var T=novs.length;
+  var cnt=function(fn){return novs.filter(fn).length;};
+  var act=function(e){return cnt(function(n){return n.estado_local===e;});};
+  var nRev=act('en_revision'),nCas=act('cas_abierto'),nPen=act('pendiente');
+  var sinG=cnt(function(n){return n._g===0;});
+  var solAplAbierta=cnt(function(n){return n._solApl;});
+  var solRegNoApl=cnt(function(n){return n._solReg&&!n._solApl;});
+  var rev2=cnt(function(n){return n._nrev>=2;});
+  var revViejas=cnt(function(n){return n.estado_local==='en_revision'&&n._diasRev!=null&&n._diasRev>=3;});
+  var lblE=['0-1 d','2-3 d','4-7 d','8-14 d','15+ d'];
+  var edad={};lblE.forEach(function(l){edad[l]=0;});
+  novs.forEach(function(n){edad[sgnBucket(n._edad==null?0:n._edad,[1,3,7,14],lblE)]++;});
+  var lblR=['0-1 d','2-3 d','4-7 d','8+ d'];
+  var tr={};lblR.forEach(function(l){tr[l]=0;});
+  var nr={'1':0,'2':0,'3+':0};
+  novs.forEach(function(n){if(n.estado_local!=='en_revision')return;if(n._diasRev!=null)tr[sgnBucket(n._diasRev,[1,3,7],lblR)]++;var k=n._nrev>=3?'3+':String(Math.max(1,n._nrev));nr[k]++;});
+  function card(v,l,col){return '<div class="sc" style="border-top:2px solid '+col+'"><div class="sn" style="color:'+col+'">'+v+'</div><div class="sl">'+l+'</div></div>';}
+  function mini(title,obj){var rows=Object.keys(obj).map(function(k){var p=T?Math.round(obj[k]/T*100):0;return '<tr><td>'+k+'</td><td><strong>'+obj[k]+'</strong></td></tr>';}).join('');return '<div class="card" style="flex:1;min-width:210px;padding:10px"><div style="font-size:12px;font-weight:700;margin-bottom:6px">'+title+'</div><table style="width:100%;font-size:12.5px">'+rows+'</table></div>';}
+  var f=SGN.segFiltro||'';
+  var shown=novs.filter(function(n){
+    if(f==='rev')return n.estado_local==='en_revision';
+    if(f==='rev2')return n._nrev>=2;
+    if(f==='cas')return n.estado_local==='cas_abierto';
+    if(f==='venc')return n._venc;
+    if(f==='sol')return n._solReg;
+    if(f==='sing')return n._g===0;
+    return n.estado_local!=='pendiente'||f==='all';
+  });
+  shown.sort(function(a,b){return (b._diasRev||0)-(a._diasRev||0)||(b._nrev-a._nrev);});
+  var trs=shown.slice(0,600).map(function(n){
+    var col=(n._diasRev||0)>=7?'br':(n._diasRev||0)>=3?'bg':'bgn';
+    var estLbl=n.estado_local==='cas_abierto'?'CAS':n.estado_local==='pendiente'?'Pendiente':'En revision';
+    var ult=n._lg?(sgnEsc(n._lg.accion)+' &middot; '+new Date(n._lg.created_at).toLocaleDateString('es-CO',{day:'2-digit',month:'2-digit'})):'sin gestion';
+    var sol=n._solApl?'<span class="badge bgn">Aplicada en Dropi</span>':n._solReg?'<span class="badge bg">Registrada, no aplicada</span>':'—';
+    return '<tr><td style="font-size:12.5px">'+sgnEsc(n.store_name||'')+'</td><td style="font-family:monospace;color:var(--navy)">#'+sgnEsc(String(n.order_id))+'</td><td><span class="badge '+(n.estado_local==='cas_abierto'?'br':'bn')+'">'+estLbl+'</span></td><td style="text-align:center"><span class="badge '+(n._nrev>=2?'br':'bn')+'">'+n._nrev+'</span></td><td style="white-space:nowrap">'+(n._diasRev!=null?'<span class="badge '+col+'">'+n._diasRev+'d</span>':'—')+'</td><td style="text-align:center">'+(n.intentos||0)+'</td><td style="font-size:11.5px;color:var(--t2);white-space:nowrap">'+ult+'</td><td>'+sol+'</td><td style="text-align:center">'+(n._edad!=null?n._edad+'d':'—')+'</td><td><div style="display:flex;gap:5px;flex-wrap:wrap"><button class="btn bp bsm" onclick="sgnGest(\''+sgnEsc(n.order_id)+'\')">Gestionar</button><button class="btn bgn2 bsm" onclick="sgnSegResolver(\''+sgnEsc(n.order_id)+'\')">Resolver</button></div></td></tr>';
+  }).join('');
+  if(!trs)trs='<tr><td colspan="10" style="text-align:center;padding:24px;color:var(--t3);font-size:13px">Sin resultados para este filtro.</td></tr>';
+  function fbtn(v,l){return '<button class="btn '+(f===v?'bp':'')+' bsm" onclick="SGN.segFiltro=\''+v+'\';sgnRenderSeguimiento()">'+l+'</button>';}
+  var body=document.getElementById('seg-body');if(!body)return;
+  body.innerHTML='<div class="sg" style="margin-bottom:14px">'
+    +card(T,'Novedades abiertas (hoy)','var(--navy)')+card(nPen,'Pendientes','var(--amb)')+card(nRev,'En revision','var(--navy)')+card(nCas,'CAS abiertos','var(--red)')
+    +card(sinG,'Sin ninguna gestion','var(--red)')+card(rev2,'Con 2+ revisiones','var(--red)')+card(revViejas,'En revision hace 3+ dias','var(--red)')
+    +card(solAplAbierta,'Solucion aplicada en Dropi pero abiertas','var(--amb)')+card(solRegNoApl,'Solucion registrada pero NO aplicada','var(--amb)')+'</div>'
+    +'<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">'+mini('Antiguedad (desde la novedad)',edad)+mini('Tiempo en revision',tr)+mini('Veces en revision',nr)+'</div>'
+    +'<div style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap;align-items:center">'+fbtn('','En revision + CAS')+fbtn('rev','Solo revision')+fbtn('rev2','2+ revisiones')+fbtn('cas','CAS')+fbtn('venc','Vencidas (3+ d sin gestion)')+fbtn('sol','Con solucion y abiertas')+fbtn('sing','Sin gestion')+fbtn('all','Todas las abiertas')+'<button class="btn bsm" style="margin-left:auto" onclick="sgnSegExport()">&#x2B07; Descargar CSV</button></div>'
+    +'<div class="ps" style="margin-bottom:6px">Mostrando '+Math.min(shown.length,600)+' de '+shown.length+'. Ordenadas por dias en revision.</div>'
+    +'<div class="card"><div class="tw"><table><thead><tr><th>Tienda</th><th>Orden</th><th>Estado</th><th>Revisiones</th><th>Dias en revision</th><th>Intentos</th><th>Ultima accion</th><th>Solucion Dropi</th><th>Edad</th><th>Acciones</th></tr></thead><tbody>'+trs+'</tbody></table></div></div>';
+};
+
+sgnSegExport = function(){
+  var novs=SGN.segNovs||[];if(!novs.length){alert('Abre primero el Seguimiento.');return;}
+  var rows=[['Tienda','Orden','Estado','Revisiones','Primera revision','Dias en revision','Intentos','Ultima accion','Fecha ultima accion','Dias sin gestion','Solucion registrada','Aplicada en Dropi','Edad novedad (dias)','Dev. remitente']];
+  novs.forEach(function(n){rows.push([n.store_name||'',String(n.order_id),n.estado_local,n._nrev,n._rev1?n._rev1.slice(0,10):'',n._diasRev!=null?n._diasRev:'',n.intentos||0,n._lg?n._lg.accion:'',n._lg?n._lg.created_at.slice(0,10):'',n._diasSin!=null?n._diasSin:'',n._solReg?'Si':'No',n._solApl?'Si':'No',n._edad!=null?n._edad:'',n.solo_devolucion===true?'Si':'']);});
+  var csv='sep=;\n'+rows.map(function(r){return r.map(function(c){c=String(c==null?'':c).replace(/"/g,'""');return '"'+c+'"';}).join(';');}).join('\n');
+  var a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+csv],{type:'text/csv;charset=utf-8'}));a.download='diagnostico_novedades_abiertas_'+new Date().toISOString().slice(0,10)+'.csv';document.body.appendChild(a);a.click();a.remove();
+};
 </script>
 </body>
 </html>
