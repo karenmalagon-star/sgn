@@ -3006,7 +3006,7 @@ sgnRenderReportes = async function(){
   if(!(SGN.stores&&SGN.stores.length)){var st=await SGN.client.from('stores').select('store_name').order('store_name').limit(2000);SGN.stores=st.data||[];}
   var ags=(SGN.users||[]).filter(function(u){return u.role==='agente';});
   var tiendas=(SGN.stores||[]).slice();
-  var METRICAS=[['gestiones_agente','Gestiones por agente'],['detalle_gestiones','Detalle de gestiones'],['novedades_tienda','Novedades por tienda'],['causales','Causales recurrentes'],['intentos3','Ordenes con 3+ intentos'],['auditorias','Auditorias'],['dia_dia','Historial dia a dia']];
+  var METRICAS=[['gestiones_agente','Gestiones por agente'],['detalle_gestiones','Detalle de gestiones'],['novedades_tienda','Novedades por tienda'],['causales','Causales recurrentes'],['intentos3','Ordenes con 3+ intentos'],['auditorias','Auditorias'],['dia_dia','Historial dia a dia'],['reincidencia','Reincidencia por persona (solucion anterior)']];
   if(!SGN.repMetricas)SGN.repMetricas=METRICAS.map(function(m){return m[0];});
   var metHTML=METRICAS.map(function(m){var ck=SGN.repMetricas.indexOf(m[0])>-1?' checked':'';return '<label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--tx);padding:4px 0"><input type="checkbox" data-met="'+m[0]+'"'+ck+' onchange="sgnRepToggleMet(this)" style="accent-color:var(--navy);width:15px;height:15px"> '+m[1]+'</label>';}).join('');
   var agOpts='<option value="">Todos los agentes</option>'+ags.map(function(a){return '<option value="'+a.id+'"'+(SGN.repAgente===a.id?' selected':'')+'>'+sgnEsc(a.full_name||a.id)+'</option>';}).join('');
@@ -3117,6 +3117,12 @@ sgnGenerarReporte = async function(){
       var byD={};gest.forEach(function(g){var k=String(g.created_at||'').slice(0,10);if(k)byD[k]=(byD[k]||0)+1;});
       var arrd=Object.keys(byD).sort().map(function(k){return [k,byD[k]];});
       add('Historial dia a dia',[['Fecha','Gestiones']].concat(arrd));
+    }
+    if(mets.indexOf('reincidencia')>-1&&typeof sgnReincAoa==='function'){
+      var _rd=await sgnReincDatos(desde,hasta,agente,tienda);
+      var _ra=sgnReincAoa(_rd);
+      add('Reincidencia por persona',_ra.resumen);
+      add('Reincidencia detalle',_ra.detalle);
     }
     var fname='Reporte_SGN_'+desde+'_a_'+hasta+'.xlsx';
     XLSX.writeFile(wb,fname);
@@ -4026,7 +4032,7 @@ async function sgnGestionesDe(ids){
   var out=[];
   for(var i=0;i<ids.length;i+=60){
     var ch=ids.slice(i,i+60);
-    var r=await sgnFetchAll(function(a,b){return SGN.client.from('gestiones').select('id,order_id,accion,created_at,nota_revision,comentario,solucion_dropi,resolved_in_dropi').in('order_id',ch).order('created_at',{ascending:true}).order('id').range(a,b);});
+    var r=await sgnFetchAll(function(a,b){return SGN.client.from('gestiones').select('id,order_id,accion,created_at,nota_revision,comentario,solucion_dropi,resolved_in_dropi,agente_id,motivo_devolucion').in('order_id',ch).order('created_at',{ascending:true}).order('id').range(a,b);});
     out=out.concat(r.data||[]);
   }
   return out;
@@ -4071,8 +4077,8 @@ guardar = async function(){
 function sgnDias(iso,now){return iso?Math.floor((now-new Date(iso).getTime())/864e5):null;}
 function sgnBucket(d,lim,lbl){for(var i=0;i<lim.length;i++){if(d<=lim[i])return lbl[i];}return lbl[lbl.length-1];}
 
-sgnRenderSeguimiento = async function(){
-  var el=document.getElementById('pseg');if(!el)return;
+sgnRenderSegDiag = async function(){
+  var el=document.getElementById('seg-tab')||document.getElementById('pseg');if(!el)return;
   el.innerHTML='<div class="pt">&#x1F501; Seguimiento y diagnostico de acumulado</div><div class="ps">Por que hay tantas novedades abiertas: revisiones, tiempo en revision y soluciones que no cerraron la novedad.</div><div id="seg-body"><p class="ps">Cargando (puede tardar unos segundos)...</p></div>';
   var now=Date.now();
   var nv=await sgnFetchAll(function(a,b){return SGN.client.from('novedades').select('order_id,store_id,store_name,estado_local,client_name,broker_created_at,intentos,solo_devolucion').in('estado_local',['pendiente','en_revision','cas_abierto']).order('order_id').range(a,b);});
@@ -4151,6 +4157,96 @@ sgnSegExport = function(){
   novs.forEach(function(n){rows.push([n.store_name||'',String(n.order_id),n.estado_local,n._nrev,n._rev1?n._rev1.slice(0,10):'',n._diasRev!=null?n._diasRev:'',n.intentos||0,n._lg?n._lg.accion:'',n._lg?n._lg.created_at.slice(0,10):'',n._diasSin!=null?n._diasSin:'',n._solReg?'Si':'No',n._solApl?'Si':'No',n._edad!=null?n._edad:'',n.solo_devolucion===true?'Si':'']);});
   var csv='sep=;\n'+rows.map(function(r){return r.map(function(c){c=String(c==null?'':c).replace(/"/g,'""');return '"'+c+'"';}).join(';');}).join('\n');
   var a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+csv],{type:'text/csv;charset=utf-8'}));a.download='diagnostico_novedades_abiertas_'+new Date().toISOString().slice(0,10)+'.csv';document.body.appendChild(a);a.click();a.remove();
+};
+
+// ════════════════════════════════════════════════════════════
+// SGN · V3.4 (11/12/2026): REINCIDENCIA POR PERSONA
+// Orden reincidente = intentos>=2 (volvio a novedad despues de una gestion).
+// Se atribuye a la persona que dio la solucion ANTERIOR (la gestion previa a la ultima).
+// ════════════════════════════════════════════════════════════
+function sgnAgNombre(id){var n=id;(SGN.users||[]).forEach(function(u){if(u.id===id)n=u.full_name||id;});return n||'';}
+function sgnTxtSol(g){return g?(g.solucion_dropi||g.motivo_devolucion||g.comentario||g.nota_revision||''):'';}
+function sgnFmtF(s){if(!s)return '';var d=new Date(s);return d.toLocaleDateString('es-CO',{day:'2-digit',month:'2-digit',year:'2-digit'});}
+
+async function sgnReincDatos(desde,hasta,agente,tienda){
+  if(!(SGN.users&&SGN.users.length)){var pr=await SGN.client.from('profiles').select('id,full_name,role').limit(500);SGN.users=pr.data||[];}
+  var nv=await sgnFetchAll(function(a,b){var q=SGN.client.from('novedades').select('order_id,store_name,estado_local,tipo_novedad,intentos,broker_created_at').gte('intentos',2);if(tienda)q=q.eq('store_name',tienda);return q.order('order_id').range(a,b);});
+  var novs=sgnSoloTiendasActivas(nv.data||[]);
+  var gs=await sgnGestionesDe(novs.map(function(n){return String(n.order_id);}));
+  var G={};gs.forEach(function(g){var k=String(g.order_id);(G[k]=G[k]||[]).push(g);});
+  var d0=new Date(desde+'T00:00:00-05:00').getTime(),d1=new Date(hasta+'T23:59:59-05:00').getTime();
+  var rows=[];
+  novs.forEach(function(n){
+    var L=(G[String(n.order_id)]||[]).filter(function(g){return !(g.accion==='en_revision'&&g.nota_revision==='Cerrado desde Seguimiento');});
+    if(L.length<2)return;
+    var last=L[L.length-1],prev=L[L.length-2];
+    var t=new Date(last.created_at).getTime();if(t<d0||t>d1)return;
+    if(agente&&prev.agente_id!==agente)return;
+    var cadena=L.map(function(g,i){return (i+1)+') '+sgnFmtF(g.created_at)+' '+sgnAgNombre(g.agente_id)+': '+g.accion+(sgnTxtSol(g)?' - '+sgnTxtSol(g):'')+(g.resolved_in_dropi===true?' [aplicada en Dropi]':'');}).join(' || ');
+    rows.push({order_id:String(n.order_id),tienda:n.store_name||'',estado:n.estado_local||'',causal:n.tipo_novedad||'',intentos:n.intentos||0,
+      prevAg:prev.agente_id,prevAccion:prev.accion,prevSol:sgnTxtSol(prev),prevF:prev.created_at,prevApl:prev.resolved_in_dropi===true,
+      lastAg:last.agente_id,lastAccion:last.accion,lastF:last.created_at,dias:Math.max(0,Math.round((new Date(last.created_at)-new Date(prev.created_at))/864e5)),
+      nges:L.length,cadena:cadena});
+  });
+  var por={};
+  rows.forEach(function(r){var p=por[r.prevAg]||(por[r.prevAg]={ag:r.prevAg,total:0,apl:0,acc:{},tiendas:{}});p.total++;if(r.prevApl)p.apl++;p.acc[r.prevAccion]=(p.acc[r.prevAccion]||0)+1;p.tiendas[r.tienda]=(p.tiendas[r.tienda]||0)+1;});
+  var lista=Object.keys(por).map(function(k){return por[k];}).sort(function(a,b){return b.total-a.total;});
+  rows.sort(function(a,b){return sgnAgNombre(a.prevAg).localeCompare(sgnAgNombre(b.prevAg))||b.intentos-a.intentos;});
+  return {rows:rows,porPersona:lista,desde:desde,hasta:hasta,totReinc:novs.length};
+}
+function sgnReincAoa(R){
+  var A=['contacto','sin_contacto','devolucion','cas','transportadora','en_revision'];
+  var res=[['Persona (solucion anterior)','Ordenes que reincidieron','Aplicada en Dropi','Contacto','Sin contacto','Devolver','CAS','Transportadora','En revision','Tienda mas frecuente']];
+  R.porPersona.forEach(function(p){var tt=Object.keys(p.tiendas).sort(function(a,b){return p.tiendas[b]-p.tiendas[a];})[0]||'';res.push([sgnAgNombre(p.ag),p.total,p.apl].concat(A.map(function(a){return p.acc[a]||0;})).concat([tt]));});
+  var det=[['Persona (solucion anterior)','Orden','Tienda','Estado','Causal','Intentos','Solucion anterior (accion)','Detalle solucion anterior','Fecha solucion anterior','Aplicada en Dropi','Ultima gestion (accion)','Ultima gestion (persona)','Fecha ultima gestion','Dias entre ambas','Historial completo']];
+  R.rows.forEach(function(r){det.push([sgnAgNombre(r.prevAg),r.order_id,r.tienda,r.estado,r.causal,r.intentos,r.prevAccion,r.prevSol,sgnFmtF(r.prevF),r.prevApl?'Si':'No',r.lastAccion,sgnAgNombre(r.lastAg),sgnFmtF(r.lastF),r.dias,r.cadena]);});
+  return {resumen:res,detalle:det};
+}
+
+sgnReincDescargar = async function(){
+  if(typeof XLSX==='undefined'){alert('No se pudo cargar el generador de Excel.');return;}
+  var R=SGN.reincR;if(!R){alert('Consulta primero.');return;}
+  var a=sgnReincAoa(R),wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(a.resumen),'Por persona');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(a.detalle),'Detalle');
+  XLSX.writeFile(wb,'Reincidencia_por_persona_'+R.desde+'_a_'+R.hasta+'.xlsx');
+};
+
+sgnReincRender = async function(){
+  var el=document.getElementById('seg-tab');if(!el)return;
+  function iso(d){return d.toISOString().slice(0,10);}
+  if(!SGN.reincDesde){SGN.reincHasta=iso(new Date());SGN.reincDesde=iso(new Date(Date.now()-29*864e5));}
+  if(!(SGN.users&&SGN.users.length)){var pr=await SGN.client.from('profiles').select('id,full_name,role').limit(500);SGN.users=pr.data||[];}
+  var ags=(SGN.users||[]).filter(function(u){return u.role==='agente';});
+  var inp='font-size:12px;padding:6px 10px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);color:var(--tx);font-family:inherit';
+  var opts='<option value="">Todo el equipo</option>'+ags.map(function(u){return '<option value="'+u.id+'"'+(SGN.reincAg===u.id?' selected':'')+'>'+sgnEsc(u.full_name||u.id)+'</option>';}).join('');
+  el.innerHTML='<div class="pt">&#x1F501; Reincidencia por persona</div><div class="ps">Ordenes que volvieron a novedad (2+ intentos), atribuidas a quien dio la solucion anterior. Sirve para evaluar que solucion se dio antes de que la orden reincidiera.</div>'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px"><div class="fld"><label>Ultima gestion desde</label><input type="date" id="rc-d" value="'+SGN.reincDesde+'" style="'+inp+'"></div><div class="fld"><label>Hasta</label><input type="date" id="rc-h" value="'+SGN.reincHasta+'" style="'+inp+'"></div><div class="fld"><label>Persona</label><select id="rc-a" style="'+inp+'">'+opts+'</select></div><button class="btn bp bsm" onclick="sgnReincConsultar()">Consultar</button><button class="btn bsm" onclick="sgnReincDescargar()">&#x2B07; Descargar Excel</button></div><div id="rc-body"><p class="ps">Pulsa Consultar.</p></div>';
+  sgnReincConsultar();
+};
+sgnReincConsultar = async function(){
+  var b=document.getElementById('rc-body');if(!b)return;
+  SGN.reincDesde=document.getElementById('rc-d').value;SGN.reincHasta=document.getElementById('rc-h').value;SGN.reincAg=document.getElementById('rc-a').value;
+  b.innerHTML='<p class="ps">Cargando historial de gestiones (puede tardar)...</p>';
+  var R=await sgnReincDatos(SGN.reincDesde,SGN.reincHasta,SGN.reincAg,'');SGN.reincR=R;
+  var T=R.rows.length;
+  var tarj='<div class="sg" style="margin-bottom:14px"><div class="sc" style="border-top:2px solid var(--red)"><div class="sn" style="color:var(--red)">'+T+'</div><div class="sl">Ordenes reincidentes (periodo)</div></div><div class="sc" style="border-top:2px solid var(--navy)"><div class="sn">'+R.porPersona.length+'</div><div class="sl">Personas con reincidencias</div></div></div>';
+  var tp=R.porPersona.map(function(p){var ac=Object.keys(p.acc).map(function(k){return sgnEsc(k)+': <strong>'+p.acc[k]+'</strong>';}).join(' &middot; ');return '<tr><td><strong>'+sgnEsc(sgnAgNombre(p.ag))+'</strong></td><td style="text-align:center"><span class="badge br">'+p.total+'</span></td><td style="text-align:center">'+p.apl+'</td><td style="font-size:11.5px">'+ac+'</td><td><button class="btn bsm" onclick="document.getElementById(\'rc-a\').value=\''+p.ag+'\';sgnReincConsultar()">Ver ordenes</button></td></tr>';}).join('')||'<tr><td colspan="5" style="text-align:center;padding:18px;color:var(--t3)">Sin reincidencias en el periodo.</td></tr>';
+  var td=R.rows.slice(0,500).map(function(r){return '<tr><td style="font-size:12px">'+sgnEsc(sgnAgNombre(r.prevAg))+'</td><td style="font-family:monospace;color:var(--navy)">#'+sgnEsc(r.order_id)+'</td><td style="font-size:12px">'+sgnEsc(r.tienda)+'</td><td><span class="badge bn">'+sgnEsc(r.prevAccion)+'</span>'+(r.prevApl?' <span class="badge bgn">Dropi</span>':'')+'</td><td style="font-size:11.5px;color:var(--t2);max-width:260px">'+sgnEsc(r.prevSol||'—')+'</td><td style="font-size:11.5px;white-space:nowrap">'+sgnFmtF(r.prevF)+'</td><td style="font-size:11.5px">'+sgnEsc(r.lastAccion)+' &middot; '+sgnFmtF(r.lastF)+'</td><td style="text-align:center">'+r.intentos+'</td><td style="text-align:center">'+r.dias+'d</td></tr>';}).join('');
+  b.innerHTML=tarj
+    +'<div class="card" style="margin-bottom:14px"><div class="tw"><table><thead><tr><th>Persona (solucion anterior)</th><th>Ordenes que reincidieron</th><th>Aplicadas en Dropi</th><th>Acciones previas</th><th></th></tr></thead><tbody>'+tp+'</tbody></table></div></div>'
+    +'<div class="ps" style="margin-bottom:6px">Detalle ('+Math.min(T,500)+' de '+T+'). El Excel trae el historial completo de cada orden.</div>'
+    +'<div class="card"><div class="tw"><table><thead><tr><th>Persona</th><th>Orden</th><th>Tienda</th><th>Solucion anterior</th><th>Detalle</th><th>Fecha</th><th>Volvio / ultima gestion</th><th>Intentos</th><th>Tiempo</th></tr></thead><tbody>'+(td||'<tr><td colspan="9" style="text-align:center;padding:18px;color:var(--t3)">Sin datos.</td></tr>')+'</tbody></table></div></div>';
+};
+
+// Seguimiento con dos pestañas: Diagnostico | Reincidencia por persona
+sgnRenderSeguimiento = async function(){
+  var el=document.getElementById('pseg');if(!el)return;
+  var t=SGN.segTab||'diag';
+  function tb(k,l){return '<button class="btn '+(t===k?'bp':'')+'" onclick="SGN.segTab=\''+k+'\';sgnRenderSeguimiento()">'+l+'</button>';}
+  el.innerHTML='<div style="display:flex;gap:8px;margin-bottom:14px">'+tb('diag','Diagnostico y seguimiento')+tb('reinc','Reincidencia por persona')+'</div><div id="seg-tab"></div>';
+  if(t==='reinc')return sgnReincRender();
+  return sgnRenderSegDiag();
 };
 </script>
 </body>
