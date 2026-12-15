@@ -1382,12 +1382,17 @@ function sgnBuildTiendas(){
   var agg = {};
   SGN.novedades.forEach(function(n){
     var k = n.store_id;
-    if(!agg[k]) agg[k] = {reg:0, cas:0};
-    if(n.estado_local==='pendiente' || n.estado_local==='en_revision') agg[k].reg++;
+    if(!agg[k]) agg[k] = {reg:0, cas:0, v:0, a:0, r:0, mx:0};
+    if(n.estado_local==='pendiente' || n.estado_local==='en_revision'){
+      agg[k].reg++;
+      var _d=n.broker_created_at?Math.floor((Date.now()-new Date(n.broker_created_at).getTime())/864e5):0;
+      if(_d>=7)agg[k].r++;else if(_d>=2)agg[k].a++;else agg[k].v++;
+      if(_d>agg[k].mx)agg[k].mx=_d;
+    }
     if(n.estado_local==='cas_abierto') agg[k].cas++;
   });
   TIENDAS = SGN.stores.map(function(s){
-    var a = agg[s.id] || {reg:0,cas:0};
+    var a = agg[s.id] || {reg:0,cas:0,v:0,a:0,r:0,mx:0};
     var _now=Date.now(),_DAY=864e5;
     var _ult=(SGN.actividad&&SGN.actividad[s.id])?new Date(SGN.actividad[s.id]).getTime():null;
     var _sv=!!s.sin_ventas_desde&&!(_ult&&_ult>new Date(s.sin_ventas_desde).getTime());
@@ -1395,7 +1400,7 @@ function sgnBuildTiendas(){
     var _dias=_base?Math.floor((_now-_base)/_DAY):0;
     var _alarma=!!SGN.actividadOk&&s.active!==false&&!_sv&&!!_base&&(_now-_base)>3*_DAY;
     return {sv:_sv,alarma:_alarma,diasSin:_dias,nunca:!_ult,id:s.id, n:s.store_name, cat:s.category||'—', pais:s.country,
-      pregpais:PAIS_NOMBRE[s.country]||s.country, reg:a.reg, hist:0, cas:a.cas,
+      pregpais:PAIS_NOMBRE[s.country]||s.country, reg:a.reg, hist:0, cas:a.cas, nv:a.v, na:a.a, nr:a.r, maxd:a.mx,
       est:s.urgente?'Urgente':(a.reg>0?'Pendiente':'Al dia'), urg:!!s.urgente, hist2:!!s.historica, act:s.active!==false};
   });
   TIENDAS.sort(function(a,b){return (b.urg?1:0)-(a.urg?1:0) || b.reg-a.reg;});
@@ -3506,11 +3511,17 @@ filterTiendas = function(){
         :'<button class="btn bsm" title="Pausar: la tienda deja de aparecer en el panel y en los conteos (p. ej. se retiro de Fenix)" onclick="sgnStorePausa('+t.id+',false)">Pausar</button>');
     }
     if(t.act===false)rowCls+=' pausada';
+    var regCell='&#x2014;';
+    if(t.reg>0){
+      var tv=t.nv||0,ta=t.na||0,tr=t.nr||0,tt=tv+ta+tr||1;
+      regCell='<div style="display:flex;align-items:center;gap:8px"><strong>'+t.reg+'</strong><div title="Verde: menos de 2 dias · Ambar: 2 a 6 dias · Rojo: 7 dias o mas" style="display:flex;height:8px;width:96px;border-radius:4px;overflow:hidden;background:var(--sur2)"><div style="width:'+(tv/tt*100)+'%;background:var(--grn)"></div><div style="width:'+(ta/tt*100)+'%;background:var(--amb)"></div><div style="width:'+(tr/tt*100)+'%;background:var(--red)"></div></div></div>'
+        +'<div style="font-size:10.5px;font-weight:500;margin-top:3px;white-space:nowrap"><span style="color:var(--grn)" title="Menos de 2 dias">&#x25CF; '+tv+'</span> &nbsp;<span style="color:var(--amb)" title="2 a 6 dias">&#x25CF; '+ta+'</span> &nbsp;<span style="color:var(--red)" title="7 dias o mas">&#x25CF; '+tr+'</span> <span style="color:var(--t3)">&middot; mas antigua '+(t.maxd||0)+'d</span></div>';
+    }
     rows+='<tr class="'+rowCls+'">'
       +'<td><div class="tname"><div class="pbar '+pbarCls+'"></div><span class="tntext">'+sgnEsc(t.n)+'</span>'+urgTag+alTag+svTag+noteTag+'</div></td>'
       +'<td><span class="badge bgr">'+sgnEsc(t.cat)+'</span></td>'
       +'<td>'+paisLabel+'</td>'
-      +'<td style="'+regColor+'">'+(t.reg||'&#x2014;')+'</td>'
+      +'<td style="'+regColor+'">'+regCell+'</td>'
       +'<td style="color:var(--t3)">&#x2014;</td>'
       +'<td><span class="badge '+estBadge+'">'+t.est+'</span></td>'
       +'<td><div class="acts">'+btnHtml+'</div></td>'
