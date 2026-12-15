@@ -700,6 +700,8 @@ function renderPg(pg){
       +'<select id="tf-alerta" onchange="filterTiendas()" title="Alarma de novedades"><option value="">Todas las tiendas</option><option value="alarma">Con ventas y sin novedades (+3 dias)</option><option value="sinnov">Activas sin novedades</option><option value="connov">Activas con novedades</option><option value="sv">Marcadas "Sin ventas"</option></select>'
       +'<select id="tf-tipo" onchange="filterTiendas()"><option value="">Todos los tipos</option><option value="reg">Solo regulares</option><option value="hist">Solo historicas</option></select>'
       +'<select id="tf-pais" onchange="filterTiendas()"><option value="">Todos los paises</option><option value="CL">Chile</option><option value="EC">Ecuador</option><option value="MX">Mexico</option><option value="GT">Guatemala</option><option value="CO">Colombia</option></select>'
+      +'<span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--t2)" title="Cuenta solo las novedades abiertas cuya fecha de novedad cae en este rango (hora Colombia)">Fecha novedad <input type="date" id="tf-fd" value="'+((typeof SGN!=="undefined"&&SGN.tFD)||'')+'" onchange="sgnTFecha()" style="font-size:11.5px;padding:4px 7px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);color:var(--tx)"> a <input type="date" id="tf-fh" value="'+((typeof SGN!=="undefined"&&SGN.tFH)||'')+'" onchange="sgnTFecha()" style="font-size:11.5px;padding:4px 7px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);color:var(--tx)"></span>'
+      +'<button class="btn bsm" onclick="sgnTFechaRapida(0)">Hoy</button><button class="btn bsm" onclick="sgnTFechaRapida(1)">Ayer</button><button class="btn bsm" onclick="sgnTFechaRapida(7)">7 dias</button><button class="btn bsm" onclick="sgnTFechaRapida(-1)" title="Mas de 7 dias">+7 dias</button><button class="btn bsm" onclick="sgnTFechaRapida(null)">Todo</button>'
       +'</div>'
       +'<div class="tw"><table>'
       +'<thead><tr><th>Tienda</th><th>Cat.</th><th>Pais</th><th>Regulares</th><th>Historicas</th><th>Estado</th><th>Acciones</th></tr></thead>'
@@ -1380,7 +1382,13 @@ async function sgnLoadData(){
 }
 function sgnBuildTiendas(){
   var agg = {};
+  var _fd=SGN.tFD||'',_fh=SGN.tFH||'';
   SGN.novedades.forEach(function(n){
+    if(_fd||_fh){ // rango de fecha de novedad (dia Colombia UTC-5)
+      if(!n.broker_created_at)return;
+      var _dc=new Date(new Date(n.broker_created_at).getTime()-5*3600e3).toISOString().slice(0,10);
+      if(_fd&&_dc<_fd)return;if(_fh&&_dc>_fh)return;
+    }
     var k = n.store_id;
     if(!agg[k]) agg[k] = {reg:0, cas:0, v:0, a:0, r:0, mx:0};
     if(n.estado_local==='pendiente' || n.estado_local==='en_revision'){
@@ -1576,8 +1584,8 @@ filterTiendas = function(){
       +'<div class="sc" style="border-top:2px solid var(--grn)"><div class="sn" style="color:var(--grn)">'+nAlDia+'</div><div class="sl">Al dia</div></div>';
     if(novsbar){
       novsbar.innerHTML=
-        '<span style="font-size:12px;color:var(--navy);font-weight:600">Novedades pendientes</span>'
-        +'<span style="font-size:12.5px;color:var(--t2)">Pendientes: <strong style="color:var(--navy)">'+totalReg+'</strong></span>'
+        '<span style="font-size:12px;color:var(--navy);font-weight:600">Novedades pendientes'+((SGN.tFD||SGN.tFH)?' <span style="background:var(--goldl);color:var(--gold);border-radius:20px;padding:1px 9px;font-size:11px">del '+(SGN.tFD?SGN.tFD.split('-').reverse().slice(0,2).join('/'):'inicio')+' al '+(SGN.tFH?SGN.tFH.split('-').reverse().slice(0,2).join('/'):'hoy')+'</span>':'')+'</span>'
+        +'<span style="font-size:12.5px;color:var(--t2)">Pendientes:<strong style="color:var(--navy)">'+totalReg+'</strong></span>'
         +'<span style="font-size:12.5px;color:var(--t2)">CAS abiertos: <strong style="color:var(--red)">'+totalCas+'</strong></span>'
         +'<span style="margin-left:auto;background:var(--navy);color:#fff;font-size:12px;font-weight:600;padding:4px 14px;border-radius:20px">Total: '+totalNov+'</span>';
     }
@@ -3283,6 +3291,23 @@ function sgnVerAlarma(){
   if(b)b.value=(b.value==='alarma')?'':'alarma';   // 2o clic = quitar el filtro
   filterTiendas();
 }
+function sgnTFecha(){
+  var a=document.getElementById('tf-fd'),b=document.getElementById('tf-fh');
+  SGN.tFD=a?a.value:'';SGN.tFH=b?b.value:'';
+  sgnBuildTiendas();filterTiendas();
+}
+function sgnTFechaRapida(d){
+  function iso(x){return new Date(x-5*3600e3).toISOString().slice(0,10);}
+  var now=Date.now();
+  if(d===null){SGN.tFD='';SGN.tFH='';}
+  else if(d===0){SGN.tFD=SGN.tFH=iso(now);}
+  else if(d===1){SGN.tFD=SGN.tFH=iso(now-864e5);}
+  else if(d===-1){SGN.tFD='';SGN.tFH=iso(now-7*864e5);}
+  else{SGN.tFD=iso(now-(d-1)*864e5);SGN.tFH=iso(now);}
+  var a=document.getElementById('tf-fd'),b=document.getElementById('tf-fh');
+  if(a)a.value=SGN.tFD;if(b)b.value=SGN.tFH;
+  sgnBuildTiendas();filterTiendas();
+}
 function sgnQuitarFiltros(){
   var a=document.getElementById('tf-activa'),b=document.getElementById('tf-alerta');
   if(a)a.value='act';if(b)b.value='';
@@ -3439,6 +3464,7 @@ filterTiendas = function(){
     if(alerta==='sv'&&!t.sv)return false;
     if(alerta==='sinnov'&&((t.reg||0)+(t.cas||0))>0)return false;
     if(alerta==='connov'&&((t.reg||0)+(t.cas||0))===0)return false;
+    if((SGN.tFD||SGN.tFH)&&((t.reg||0)+(t.cas||0))===0&&alerta!=='sinnov')return false; // con rango de fechas: solo tiendas con novedades en el rango
     if(buscar&&t.n.toLowerCase().indexOf(buscar)===-1)return false;
     if(estado==='Urgente'&&!t.urg)return false;
     if(estado==='Pendiente'&&t.est!=='Pendiente')return false;
@@ -3472,8 +3498,8 @@ filterTiendas = function(){
       +'<div class="sc" style="border-top:2px solid var(--grn)"><div class="sn" style="color:var(--grn)">'+nAlDia+'</div><div class="sl">Al dia</div></div>';
     if(novsbar){
       novsbar.innerHTML=
-        '<span style="font-size:12px;color:var(--navy);font-weight:600">Novedades pendientes</span>'
-        +'<span style="font-size:12.5px;color:var(--t2)">Pendientes: <strong style="color:var(--navy)">'+totalReg+'</strong></span>'
+        '<span style="font-size:12px;color:var(--navy);font-weight:600">Novedades pendientes'+((SGN.tFD||SGN.tFH)?' <span style="background:var(--goldl);color:var(--gold);border-radius:20px;padding:1px 9px;font-size:11px">del '+(SGN.tFD?SGN.tFD.split('-').reverse().slice(0,2).join('/'):'inicio')+' al '+(SGN.tFH?SGN.tFH.split('-').reverse().slice(0,2).join('/'):'hoy')+'</span>':'')+'</span>'
+        +'<span style="font-size:12.5px;color:var(--t2)">Pendientes:<strong style="color:var(--navy)">'+totalReg+'</strong></span>'
         +'<span style="font-size:12.5px;color:var(--t2)">CAS abiertos: <strong style="color:var(--red)">'+totalCas+'</strong></span>'
         +((isAg||!SGN.actividadOk)?'':'<button class="btn bsm" style="border-color:var(--amb);color:var(--amb)" title="Tiendas activas con mas de 3 dias sin novedades nuevas" onclick="sgnVerAlarma()">&#x26A0; '+nAlarma+' tiendas con ventas y +3 dias sin novedades'+(alerta==='alarma'?' &#x2713;':'')+'</button><span style="font-size:12.5px;color:var(--t2)">Sin ventas: <strong>'+nSV+'</strong></span>')
         +((alerta||actSel!=='act')?'<button class="btn bsm" title="Volver a ver todas las tiendas activas" onclick="sgnQuitarFiltros()">&#x2715; Quitar filtro</button>':'')
