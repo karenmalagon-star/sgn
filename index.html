@@ -1695,15 +1695,30 @@ function sgnRenderTd(){
   if(devF==='otras')novs=novs.filter(function(n){return n.solo_devolucion===false;});
   var nDevTd=novsAll.filter(function(n){return n.solo_devolucion===true&&n.estado_local!=='descartada';}).length;
   var fD=SGN.tdFDesde||'',fH=SGN.tdFHasta||'';
-  if(fD||fH){novs=novs.filter(function(n){if(!n.broker_created_at)return false;var f=String(n.broker_created_at).slice(0,10);if(fD&&f<fD)return false;if(fH&&f>fH)return false;return true;});}
+  if(fD||fH){novs=novs.filter(function(n){if(!n.broker_created_at)return false;var f=new Date(new Date(n.broker_created_at).getTime()-5*3600e3).toISOString().slice(0,10);if(fD&&f<fD)return false;if(fH&&f>fH)return false;return true;});}
   var orden={pendiente:0,en_revision:1,cas_abierto:2,resuelta:3};
+  var sortM=SGN.tdSort||'fecha_asc';
+  var abiertaTd=function(n){return ['pendiente','en_revision','cas_abierto'].indexOf(n.estado_local)>-1?0:1;};
   novs.sort(function(a,b){
+    if(sortM==='fecha_asc'||sortM==='fecha_desc'){ // por fecha de novedad; las cerradas/gestionadas siempre al final
+      var ab=abiertaTd(a)-abiertaTd(b);if(ab!==0)return ab;
+      var df=new Date(a.broker_created_at||0)-new Date(b.broker_created_at||0);
+      if(df!==0)return sortM==='fecha_asc'?df:-df;
+      return (a.solo_devolucion===true?1:0)-(b.solo_devolucion===true?1:0);
+    }
     var d=(orden[a.estado_local]||9)-(orden[b.estado_local]||9);
     if(d!==0)return d;
     var dv=(a.solo_devolucion===true?1:0)-(b.solo_devolucion===true?1:0); // las "Dev. remitente" al final: se priorizan las demas
     if(dv!==0)return dv;
     return new Date(a.broker_created_at||0)-new Date(b.broker_created_at||0); // mismo estado: la mas antigua primero
   });
+  // Novedades por dia (abiertas de esta tienda), de la mas antigua a la mas reciente
+  var porDia={};
+  novsAll.forEach(function(n){if(['pendiente','en_revision','cas_abierto'].indexOf(n.estado_local)===-1||!n.broker_created_at)return;var k=new Date(new Date(n.broker_created_at).getTime()-5*3600e3).toISOString().slice(0,10);porDia[k]=(porDia[k]||0)+1;});
+  var diasK=Object.keys(porDia).sort();
+  var diaSel=(SGN.tdFDesde&&SGN.tdFDesde===SGN.tdFHasta)?SGN.tdFDesde:'';
+  var diasHtml='<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:9px 14px;border-bottom:1px solid var(--bdr);font-size:11px"><strong style="color:var(--t3);text-transform:uppercase;letter-spacing:.04em;font-size:10px">Abiertas por dia (antigua &rarr; reciente):</strong>'
+    +(diasK.length?diasK.map(function(k){var p=k.split('-');var act=diaSel===k;return '<button class="btn bsm'+(act?' bp':'')+'" style="padding:2px 8px;font-size:11px" title="Filtrar este dia" onclick="SGN.tdFDesde=\''+k+'\';SGN.tdFHasta=\''+k+'\';sgnRenderTd()">'+p[2]+'/'+p[1]+' <strong>'+porDia[k]+'</strong></button>';}).join(''):'<span style="color:var(--t3)">Sin novedades abiertas</span>')+'</div>';
   function sgnSemaforo(n){
     if(!n.broker_created_at)return {col:'var(--t3)',dias:null};
     var dias=Math.floor((Date.now()-new Date(n.broker_created_at).getTime())/864e5);
@@ -1758,12 +1773,14 @@ function sgnRenderTd(){
     +'<select onchange="SGN.tdCausal=this.value;sgnRenderTd()" style="font-size:11.5px;padding:5px 9px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);color:var(--tx);font-family:inherit;max-width:230px"><option value="">Causal: todas</option>'+cauOptsTd+'</select>'
     +'<select onchange="SGN.tdDev=this.value;sgnRenderTd()" title="Ordenes donde Dropi solo permite devolver al remitente" style="font-size:11.5px;padding:5px 9px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);color:var(--tx);font-family:inherit"><option value="">Opciones: todas</option><option value="dev"'+(devF==='dev'?' selected':'')+'>Solo Dev. remitente ('+nDevTd+')</option><option value="otras"'+(devF==='otras'?' selected':'')+'>Con otras opciones</option></select>'
     +'<span id="td-clas" style="font-size:10.5px;color:var(--t3)">'+(SGN._clasProg||'')+'</span>'
-    +'<label style="font-size:11px;color:var(--t2)">Fecha orden:</label>'
+    +'<select onchange="SGN.tdSort=this.value;sgnRenderTd()" title="Orden de la lista" style="font-size:11.5px;padding:5px 9px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);color:var(--tx);font-family:inherit"><option value="fecha_asc"'+(sortM==='fecha_asc'?' selected':'')+'>Orden: mas antigua primero</option><option value="fecha_desc"'+(sortM==='fecha_desc'?' selected':'')+'>Orden: mas reciente primero</option><option value="estado"'+(sortM==='estado'?' selected':'')+'>Orden: por estado</option></select>'
+    +'<label style="font-size:11px;color:var(--t2)">Fecha novedad:</label>'
     +'<input type="date" value="'+(SGN.tdFDesde||'')+'" onchange="SGN.tdFDesde=this.value;sgnRenderTd()" style="font-size:11.5px;padding:4px 8px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);color:var(--tx);font-family:inherit">'
     +'<span style="font-size:11px;color:var(--t3)">a</span>'
     +'<input type="date" value="'+(SGN.tdFHasta||'')+'" onchange="SGN.tdFHasta=this.value;sgnRenderTd()" style="font-size:11.5px;padding:4px 8px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);color:var(--tx);font-family:inherit">'
     +((SGN.tdEstado||SGN.tdFDesde||SGN.tdFHasta||SGN.tdAge||SGN.tdCausal||SGN.tdDev)?'<button class="btn bsm" style="margin-left:auto" onclick="SGN.tdEstado=\'\';SGN.tdFDesde=\'\';SGN.tdFHasta=\'\';SGN.tdAge=\'\';SGN.tdCausal=\'\';SGN.tdDev=\'\';sgnRenderTd()">Limpiar filtros</button>':'')
     +'</div>'
+    +diasHtml
     +'<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:9px 14px;border-bottom:1px solid var(--bdr);font-size:11px;color:var(--t2)"><strong style="color:var(--t3);text-transform:uppercase;letter-spacing:.04em;font-size:10px">Antiguedad:</strong><span><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--grn);margin-right:5px;vertical-align:middle"></span>menos de 2 dias</span><span><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--amb);margin-right:5px;vertical-align:middle"></span>2 a 6 dias</span><span><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--red);margin-right:5px;vertical-align:middle"></span>7 dias o mas</span>'+'<select onchange="SGN.tdAge=this.value;sgnRenderTd()" style="margin-left:auto;font-size:11px;padding:4px 9px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);color:var(--tx);font-family:inherit">'+['','v','a','r'].map(function(o){var lbl={"":"Antiguedad: todas","v":"Menos de 2 dias","a":"2 a 6 dias","r":"7 dias o mas"}[o];return '<option value="'+o+'"'+((SGN.tdAge||'')===o?' selected':'')+'>'+lbl+'</option>';}).join('')+'</select></div>'
     +'<div id="td-bulk" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid var(--bdr);background:var(--navyl)"><span style="font-size:12px;font-weight:600;color:var(--navy)"><span id="td-bulk-cnt">0</span> seleccionadas</span><select id="td-bulk-asig" style="font-size:11.5px;padding:4px 8px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);font-family:inherit"><option value="">Asignar a...</option>'+agOptsTd+'</select><button class="btn bp bsm" onclick="sgnBulkAsignar()">Asignar</button><select id="td-bulk-estado" style="font-size:11.5px;padding:4px 8px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);font-family:inherit"><option value="">Cambiar estado...</option><option value="en_revision">En revision</option><option value="cas_abierto">CAS</option></select><button class="btn bsm" onclick="sgnBulkEstado()">Aplicar</button><button class="btn ba bsm" onclick="sgnBulkDescartar()">Descartar</button></div>'
     +'<div class="tw"><table><thead><tr><th style="text-align:center"><input type="checkbox" onchange="sgnTdSelAll(this)" style="width:15px;height:15px;accent-color:var(--navy)"></th><th>Orden</th><th>Causal</th><th title="Fecha en que el broker registro la novedad por primera vez. Si la orden tuvo una novedad nueva despues, Dropi puede mostrar una fecha posterior.">Fecha (1a vez)</th><th>Cliente</th><th>Direccion</th><th>Intentos</th><th>Estado</th><th>Accion</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
@@ -4398,14 +4415,69 @@ sgnSdDevolver = async function(){
   if(typeof sgnBuildTiendas==='function')try{sgnBuildTiendas();}catch(e){}
 };
 
-// Seguimiento con tres pestañas
+// ── Pestaña "Novedades por dia": cuantas abiertas hay por fecha de novedad, en general y por tienda ──
+sgnDiaRender = async function(){
+  var el=document.getElementById('seg-tab');if(!el)return;
+  el.innerHTML='<div class="pt">&#x1F4C5; Novedades abiertas por dia</div><div class="ps">Por fecha de novedad (hora Colombia), de la mas antigua a la mas reciente: resuelve en ese orden. Abre un dia para ver las tiendas.</div><div id="dia-body"><p class="ps">Cargando...</p></div>';
+  var r=await sgnFetchAll(function(a,b){return SGN.client.from('novedades').select('order_id,store_id,store_name,estado_local,broker_created_at').in('estado_local',['pendiente','en_revision','cas_abierto']).order('order_id').range(a,b);});
+  var novs=sgnSoloTiendasActivas(r.data||[]);
+  SGN.diaNovs=novs;
+  sgnDiaPintar();
+};
+sgnDiaPintar = function(){
+  var b=document.getElementById('dia-body');if(!b)return;
+  var tf=SGN.diaTienda||'';
+  var all=SGN.diaNovs||[];
+  var tiendas={};all.forEach(function(n){tiendas[n.store_name]=1;});
+  var novs=all.filter(function(n){return !tf||n.store_name===tf;});
+  var D={};
+  novs.forEach(function(n){
+    var k=n.broker_created_at?new Date(new Date(n.broker_created_at).getTime()-5*3600e3).toISOString().slice(0,10):'sin fecha';
+    var d=D[k]||(D[k]={t:0,p:0,r:0,c:0,st:{}});
+    d.t++;if(n.estado_local==='pendiente')d.p++;else if(n.estado_local==='en_revision')d.r++;else d.c++;
+    var s=d.st[n.store_name]||(d.st[n.store_name]={id:n.store_id,t:0,p:0,r:0,c:0});
+    s.t++;if(n.estado_local==='pendiente')s.p++;else if(n.estado_local==='en_revision')s.r++;else s.c++;
+  });
+  var ks=Object.keys(D).sort();
+  var inp='font-size:12px;padding:6px 10px;border:1px solid var(--bdr2);border-radius:var(--rs);background:var(--sur);color:var(--tx);font-family:inherit';
+  var tOpts='<option value="">Todas las tiendas</option>'+Object.keys(tiendas).sort().map(function(t){return '<option value="'+sgnEsc(t)+'"'+(tf===t?' selected':'')+'>'+sgnEsc(t)+'</option>';}).join('');
+  var hoy=new Date(Date.now()-5*3600e3).toISOString().slice(0,10);
+  var abiertos=SGN.diaOpen||{};
+  var rows=ks.map(function(k,i){
+    var d=D[k];var p=k.split('-');var lbl=k==='sin fecha'?k:(p[2]+'/'+p[1]+'/'+p[0].slice(2));
+    var edad=k==='sin fecha'?'':Math.round((new Date(hoy)-new Date(k))/864e5);
+    var col=edad===''?'':(edad>=7?'br':edad>=2?'bg':'bgn');
+    var head='<tr style="cursor:pointer" onclick="SGN.diaOpen=SGN.diaOpen||{};SGN.diaOpen[\''+k+'\']=!SGN.diaOpen[\''+k+'\'];sgnDiaPintar()"><td><strong>'+lbl+'</strong> '+(edad!==''?'<span class="badge '+col+'">'+edad+'d</span>':'')+(i===0?' <span class="badge br">mas antigua</span>':'')+'</td><td style="text-align:center"><strong>'+d.t+'</strong></td><td style="text-align:center">'+d.p+'</td><td style="text-align:center">'+d.r+'</td><td style="text-align:center">'+d.c+'</td><td style="font-size:11.5px;color:var(--t2)">'+Object.keys(d.st).length+' tienda(s) '+(abiertos[k]?'&#x25B2;':'&#x25BC;')+'</td></tr>';
+    var det='';
+    if(abiertos[k]){
+      var sts=Object.keys(d.st).sort(function(a,b){return d.st[b].t-d.st[a].t;});
+      det='<tr><td colspan="6" style="background:rgba(0,0,0,.04);padding:8px 14px"><table style="width:100%;font-size:12px"><tbody>'+sts.map(function(s){var x=d.st[s];return '<tr><td>'+sgnEsc(s)+'</td><td style="text-align:center">'+x.t+'</td><td style="text-align:center">'+x.p+'</td><td style="text-align:center">'+x.r+'</td><td style="text-align:center">'+x.c+'</td><td style="text-align:right"><button class="btn bp bsm" onclick="event.stopPropagation();SGN.tdFDesde=\''+k+'\';SGN.tdFHasta=\''+k+'\';SGN.tdSort=\'fecha_asc\';SGN.tdEstado=\'\';goTienda(\''+sgnEsc(String(x.id))+'\')">Abrir ese dia</button></td></tr>';}).join('')+'</tbody></table></td></tr>';
+    }
+    return head+det;
+  }).join('')||'<tr><td colspan="6" style="text-align:center;padding:18px;color:var(--t3)">Sin novedades abiertas.</td></tr>';
+  var antig=ks.length?ks[0]:'—';
+  b.innerHTML='<div class="sg" style="margin-bottom:12px"><div class="sc" style="border-top:2px solid var(--navy)"><div class="sn">'+novs.length+'</div><div class="sl">Novedades abiertas</div></div><div class="sc"><div class="sn">'+ks.length+'</div><div class="sl">Dias con novedades</div></div><div class="sc" style="border-top:2px solid var(--red)"><div class="sn" style="color:var(--red)">'+(ks.length?D[antig].t:0)+'</div><div class="sl">Del dia mas antiguo ('+antig+')</div></div></div>'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><select style="'+inp+'" onchange="SGN.diaTienda=this.value;sgnDiaPintar()">'+tOpts+'</select><button class="btn bsm" onclick="SGN.diaOpen={};sgnDiaPintar()">Contraer</button><button class="btn bsm" onclick="sgnDiaExport()">&#x2B07; CSV dia x tienda</button></div>'
+    +'<div class="card"><div class="tw"><table><thead><tr><th>Dia de la novedad</th><th>Total</th><th>Pendientes</th><th>En revision</th><th>CAS</th><th>Tiendas</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>';
+};
+sgnDiaExport = function(){
+  var tf=SGN.diaTienda||'';var M={};
+  (SGN.diaNovs||[]).forEach(function(n){if(tf&&n.store_name!==tf)return;var k=n.broker_created_at?new Date(new Date(n.broker_created_at).getTime()-5*3600e3).toISOString().slice(0,10):'sin fecha';var key=k+'|'+n.store_name;var x=M[key]||(M[key]={d:k,s:n.store_name,p:0,r:0,c:0});if(n.estado_local==='pendiente')x.p++;else if(n.estado_local==='en_revision')x.r++;else x.c++;});
+  var rows=[['Dia','Tienda','Pendientes','En revision','CAS','Total']];
+  Object.keys(M).sort().forEach(function(k){var x=M[k];rows.push([x.d,x.s,x.p,x.r,x.c,x.p+x.r+x.c]);});
+  var csv='sep=;\n'+rows.map(function(r){return r.map(function(c){return '"'+String(c).replace(/"/g,'""')+'"';}).join(';');}).join('\n');
+  var a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+csv],{type:'text/csv;charset=utf-8'}));a.download='novedades_por_dia_'+new Date().toISOString().slice(0,10)+'.csv';document.body.appendChild(a);a.click();a.remove();
+};
+
+// Seguimiento con cuatro pestañas
 sgnRenderSeguimiento = async function(){
   var el=document.getElementById('pseg');if(!el)return;
-  var t=SGN.segTab||'diag';
+  var t=SGN.segTab||'dia';
   function tb(k,l){return '<button class="btn '+(t===k?'bp':'')+'" onclick="SGN.segTab=\''+k+'\';sgnRenderSeguimiento()">'+l+'</button>';}
-  el.innerHTML='<div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap">'+tb('diag','Diagnostico y seguimiento')+tb('reinc','Reincidencia por persona')+tb('dev','Solo devolucion')+'<button class="btn" style="margin-left:auto" onclick="sgnDiagOrden()">&#x1FA7A; Diagnosticar ordenes de Dropi</button></div><div id="diag-ord"></div><div id="seg-tab"></div>';
+  el.innerHTML='<div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap">'+tb('dia','Novedades por dia')+tb('diag','Diagnostico y seguimiento')+tb('reinc','Reincidencia por persona')+tb('dev','Solo devolucion')+'<button class="btn" style="margin-left:auto" onclick="sgnDiagOrden()">&#x1FA7A; Diagnosticar ordenes de Dropi</button></div><div id="diag-ord"></div><div id="seg-tab"></div>';
   if(t==='reinc')return sgnReincRender();
   if(t==='dev')return sgnSdRender();
+  if(t==='dia')return sgnDiaRender();
   return sgnRenderSegDiag();
 };
 </script>
